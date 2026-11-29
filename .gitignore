@@ -1,0 +1,4 @@
+node_modules/
+.buzz-author/
+*.log
+.DS_Store
