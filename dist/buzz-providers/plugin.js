@@ -943,9 +943,9 @@ async function detectAllProviders(host, agents, registeredPluginHarnesses) {
 		managedBy: "plugin",
 		registeredInBuzz: registeredPluginHarnesses.has("antigravity"),
 		transport: "acp",
-		detail: agyCli ? agyAuth ? "Antigravity CLI (`agy acp`) & local subscription detected." : "Antigravity CLI detected; sign in to connect your subscription." : agyDesktop ? "Antigravity Desktop detected, but `agy` CLI is not on PATH yet." : "Antigravity CLI (`agy`) not found on PATH.",
-		loginCommand: "agy login",
-		installHint: "Install Antigravity CLI (`agy`) and ensure it is on PATH"
+		detail: agyCli ? agyAuth ? "Antigravity CLI (`agy acp`) & local subscription detected." : "Antigravity CLI detected; run `agy` to sign in with your Google subscription." : agyDesktop ? "Antigravity Desktop is installed, but the standalone `agy` CLI (needed for ACP) is not installed yet." : "Antigravity CLI (`agy`) not found on PATH.",
+		loginCommand: "agy",
+		installHint: isWin ? "irm https://antigravity.google/cli/install.ps1 | iex" : "curl -fsSL https://antigravity.google/cli/install.sh | bash"
 	};
 	const museCli = raw?.muse?.cli ?? null;
 	const museAcp = raw?.muse?.acp ?? null;
@@ -963,7 +963,7 @@ async function detectAllProviders(host, agents, registeredPluginHarnesses) {
 		transport: museAcp ? "acp" : "cli",
 		detail: !museInstalled ? "Muse CLI (`muse` / `muse-acp`) not found on PATH." : museAcp ? museAuth ? "Muse ACP (`muse-acp`) & local subscription detected." : "Muse ACP detected; sign in with `muse login`." : museAuth ? "Muse CLI (`muse exec`) & local subscription detected." : "Muse CLI detected; sign in with `muse login`.",
 		loginCommand: "muse login",
-		installHint: "Install Meta Muse Code CLI (`muse`) or `muse-acp`"
+		installHint: isWin ? "irm https://dev.meta.ai/install.ps1 | iex" : "curl -fsSL https://dev.meta.ai/install.sh | bash"
 	};
 	const claudeCli = raw?.claude?.cli ?? null;
 	const claude = {
