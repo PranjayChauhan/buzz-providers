@@ -3,10 +3,11 @@ import { copyFile, mkdir, readFile, rm } from "node:fs/promises";
 import { resolve } from "node:path";
 
 const root = resolve(import.meta.dirname, "..");
-const srcDir = resolve(root, "src/opencode");
-const outDir = resolve(root, "dist/opencode");
+const srcDir = resolve(root, "src");
+const distRoot = resolve(root, "dist");
+const outDir = resolve(distRoot, "buzz-providers");
 
-await rm(outDir, { recursive: true, force: true });
+await rm(distRoot, { recursive: true, force: true });
 await mkdir(outDir, { recursive: true });
 
 const bundle = await rolldown({
@@ -31,10 +32,19 @@ if (/^\s*import\s/m.test(code)) {
     "Built plugin.js contains runtime import statements; Buzz API v1 requires zero runtime imports.",
   );
 }
-if (!/export\s*\{[^}]*\bapply\b/.test(code) || !/export\s*\{[^}]*\binject\b/.test(code)) {
-  // Also allow `export const inject` / `export function apply`
-  if (!code.includes("apply") || !code.includes("inject")) {
-    throw new Error("Built plugin.js must export inject and apply.");
+
+const manifestText = await readFile(
+  resolve(srcDir, "manifest.source.json"),
+  "utf8",
+);
+const manifest = JSON.parse(manifestText);
+for (const cmd of manifest.host?.commands ?? []) {
+  for (const arg of cmd.args ?? []) {
+    if (arg.length > 1024) {
+      throw new Error(
+        `Host command "${cmd.id}" has arg exceeding 1024 chars (${arg.length})`,
+      );
+    }
   }
 }
 
@@ -44,4 +54,4 @@ await copyFile(
 );
 await copyFile(resolve(srcDir, "README.md"), resolve(outDir, "README.md"));
 
-console.log(`Built Buzz OpenCode plugin cleanly at ${outDir}`);
+console.log(`Built unified Buzz Providers plugin cleanly at ${outDir}`);

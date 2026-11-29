@@ -1,33 +1,36 @@
 # Buzz Providers
 
-Standalone external plugins for [Buzz](https://github.com/block/buzz-app) built strictly against the public API v1 plugin contract (zero imports from Buzz's internal `src/`).
+A single unified external plugin for [Buzz](https://github.com/block/buzz-app) that **auto-detects local AI coding CLIs on your PC** and automatically configures them with their existing subscriptions — using only Buzz's public API v1 plugin contract (zero imports from Buzz internals).
 
-## Included Plugins
+## Supported Providers
 
-### OpenCode (`dist/opencode`)
-Runs local **OpenCode** (`opencode acp`) as a Buzz agent harness:
-- Cross-platform process launch (`opencode acp` on macOS/Linux/PATH, with automatic Windows `cmd.exe /c opencode acp` fallback for npm shims)
-- Dynamic model & thinking-effort discovery from OpenCode ACP `configOptions`
-- Buzz tools wired over loopback Streamable HTTP MCP (`ctx.host.serveMcp`)
-- Persistent conversation sessions (`ctx.agents.storage`) with thread, channel, and community scopes
-- Stop/cancellation support (`session/cancel`) and automatic permission handling
+| Provider | Detection | Harness in Buzz | Subscription Auth |
+| --- | --- | --- | --- |
+| **OpenCode** | `opencode` on `PATH` | Auto-registered via `opencode acp` | Uses local OpenCode auth/subscriptions (`opencode auth login`) |
+| **Antigravity** | `agy` on `PATH` (+ detects Desktop app) | Auto-registered via `agy acp` | Uses local Antigravity subscription (`agy login`) |
+| **Muse** | `muse-acp` or `muse` on `PATH` | Auto-registered via `muse-acp` (ACP) or `muse exec --json` | Uses local Meta Muse Code subscription (`muse login`) |
+| **Claude** | `claude` on `PATH` + `claude auth status` | Defers to Buzz's native built-in Claude harness | Shows live subscription status in **Settings → Local Providers** |
+| **Codex** | `codex` on `PATH` + `codex login status` | Defers to Buzz's native built-in Codex harness | Shows live subscription status in **Settings → Local Providers** |
 
 ## Install in Buzz
 
-### Option 1: Install directly from Git in Buzz
+### Option 1: Install directly from GitHub in Buzz
 1. Open **Buzz → Settings → Plugins → Manage plugins → Add → Git**.
-2. Paste this repository URL (`https://github.com/PranjayChauhan/buzz-providers`) and branch `main`.
-3. Choose **OpenCode** (`dist/opencode`), click **Install**, and toggle it **Enabled**.
+2. Enter:
+   - **Repository:** `https://github.com/PranjayChauhan/buzz-providers`
+   - **Branch:** `main`
+3. Select **Buzz Providers** (`dist/buzz-providers`), click **Install**, and toggle it **Enabled**.
 
 ### Option 2: Install from local folder
 1. Clone this repository.
-2. In **Buzz → Settings → Plugins → Manage plugins → Add → Browse**, select `dist/opencode`.
-3. Install and enable **OpenCode**.
+2. Open **Buzz → Settings → Plugins → Manage plugins → Add → Browse** (Add from folder).
+3. Select `dist/buzz-providers`, install, and toggle it **Enabled**.
 
-### Creating an OpenCode agent
-1. Open **Agents → Create agent**.
-2. Switch from **Automatic** to **Custom**.
-3. Open **Harness** and select **OpenCode**.
+## Usage
+
+1. Open **Settings → Plugins → Local Providers** to see every detected CLI, its subscription status, available models, and copyable sign-in/install commands.
+2. After installing or signing into a new CLI (e.g. `agy login`, `muse login`, `opencode auth login`), click **Re-detect providers** — newly detected harnesses appear immediately without restarting Buzz.
+3. Go to **Agents → Create agent**, switch from **Automatic** to **Custom**, and choose **OpenCode**, **Antigravity**, or **Muse** under **Harness**.
 
 ## Development
 
@@ -37,4 +40,4 @@ pnpm typecheck
 pnpm build
 ```
 
-The built self-contained API v1 plugin is emitted to `dist/opencode/` (`manifest.json`, `plugin.js`, `README.md`).
+The self-contained API v1 bundle is written to `dist/buzz-providers/` (`manifest.json`, `plugin.js`, `README.md`).

@@ -1,6 +1,4 @@
-import type { Host, HostMcpServer } from "@buzz/author";
-
-type HostProcess = Awaited<ReturnType<NonNullable<Host["spawn"]>>>;
+import type { Host, HostMcpServer, HostProcess } from "@buzz/author";
 
 export type AcpConfigOptionValue = Readonly<{
   value: string;
@@ -53,11 +51,28 @@ export type DiscoveredEffort = Readonly<{
   label: string;
 }>;
 
+export type AcpAgentInfo = Readonly<{
+  name?: string;
+  version?: string;
+  authMethods?: readonly Readonly<{
+    id?: string;
+    name?: string;
+    description?: string;
+  }>[];
+}>;
+
 export type AcpDiscovery = Readonly<{
+  agentInfo?: AcpAgentInfo;
   defaultModel: string;
   models: readonly DiscoveredModel[];
   efforts: readonly DiscoveredEffort[];
   defaultEffort: string;
+}>;
+
+export type AcpSpawnSpec = Readonly<{
+  label: string;
+  processId: string;
+  windowsFallbackProcessId?: string;
 }>;
 
 const REQUEST_TIMEOUT_MS = 60_000;
@@ -91,6 +106,7 @@ function flattenConfigValues(
 
 export function extractDiscovery(
   configOptions: readonly AcpConfigOption[] | undefined,
+  agentInfo?: AcpAgentInfo,
 ): AcpDiscovery {
   const options = Array.isArray(configOptions) ? configOptions : [];
   const modelOpt = options.find(
@@ -109,6 +125,7 @@ export function extractDiscovery(
   ).map((o) => ({ id: o.value, label: o.name }));
 
   return {
+    ...(agentInfo ? { agentInfo } : {}),
     defaultModel:
       typeof modelOpt?.currentValue === "string" ? modelOpt.currentValue : "",
     models,
@@ -118,7 +135,7 @@ export function extractDiscovery(
   };
 }
 
-export class OpenCodeAcpClient {
+export class AcpClient {
   private readonly pending = new Map<number, PendingCall>();
   private readonly sessionListeners = new Map<
     string,
@@ -128,13 +145,17 @@ export class OpenCodeAcpClient {
   private stdoutBuffer = "";
   private stderrBuffer = "";
   private alive = true;
+  private _agentInfo: AcpAgentInfo | undefined;
 
-  private constructor(private readonly proc: HostProcess) {
+  private constructor(
+    private readonly proc: HostProcess,
+    private readonly label: string,
+  ) {
     void proc.exited.then((code: number | null) => {
       this.alive = false;
       const tail = this.stderrBuffer.trim().split("\n").at(-1);
       const reason = new Error(
-        tail || `OpenCode ACP exited (${code ?? "signal"})`,
+        tail || `${this.label} ACP exited (${code ?? "signal"})`,
       );
       for (const call of this.pending.values()) {
         if (call.timer) clearTimeout(call.timer);
@@ -145,11 +166,15 @@ export class OpenCodeAcpClient {
     });
   }
 
-  static async start(host: Host, cwd: string): Promise<OpenCodeAcpClient> {
+  static async start(
+    host: Host,
+    spec: AcpSpawnSpec,
+    cwd: string,
+  ): Promise<AcpClient> {
     if (!host.spawn) {
-      throw new Error("OpenCode requires the Buzz desktop app (host.spawn)");
+      throw new Error(`${spec.label} requires the Buzz desktop app (host.spawn)`);
     }
-    let client: OpenCodeAcpClient | undefined;
+    let client: AcpClient | undefined;
     const earlyStdout: string[] = [];
     const earlyStderr: string[] = [];
 
@@ -172,29 +197,42 @@ export class OpenCodeAcpClient {
 
     let proc: HostProcess;
     try {
-      proc = await host.spawn("opencode", spawnOptions);
+      proc = await host.spawn(spec.processId, spawnOptions);
     } catch (primaryError) {
+      if (!spec.windowsFallbackProcessId) throw primaryError;
       try {
-        proc = await host.spawn("opencode-win", spawnOptions);
+        proc = await host.spawn(spec.windowsFallbackProcessId, spawnOptions);
       } catch {
         throw primaryError;
       }
     }
 
-    client = new OpenCodeAcpClient(proc);
+    client = new AcpClient(proc, spec.label);
     for (const chunk of earlyStderr) client.handleStderr(chunk);
     for (const chunk of earlyStdout) client.handleStdout(chunk);
 
     try {
-      await client.request(
+      const init = (await client.request(
         "initialize",
         {
           protocolVersion: 1,
           clientCapabilities: {},
-          clientInfo: { name: "buzz-opencode-plugin", version: "0.1.0" },
+          clientInfo: { name: "buzz-providers", version: "0.2.0" },
         },
         REQUEST_TIMEOUT_MS,
-      );
+      )) as
+        | {
+            agentInfo?: { name?: string; version?: string };
+            authMethods?: { id?: string; name?: string; description?: string }[];
+          }
+        | undefined;
+      client._agentInfo = {
+        ...(init?.agentInfo?.name ? { name: init.agentInfo.name } : {}),
+        ...(init?.agentInfo?.version ? { version: init.agentInfo.version } : {}),
+        ...(Array.isArray(init?.authMethods)
+          ? { authMethods: init.authMethods }
+          : {}),
+      };
     } catch (error) {
       await client.kill().catch(() => undefined);
       throw error;
@@ -205,6 +243,10 @@ export class OpenCodeAcpClient {
 
   get running(): boolean {
     return this.alive;
+  }
+
+  get agentInfo(): AcpAgentInfo | undefined {
+    return this._agentInfo;
   }
 
   onSessionEvent(
@@ -251,7 +293,7 @@ export class OpenCodeAcpClient {
       REQUEST_TIMEOUT_MS,
     )) as { sessionId?: string; configOptions?: AcpConfigOption[] };
     if (!result?.sessionId) {
-      throw new Error("OpenCode ACP did not return a sessionId");
+      throw new Error(`${this.label} ACP did not return a sessionId`);
     }
     return {
       sessionId: result.sessionId,
@@ -357,8 +399,10 @@ export class OpenCodeAcpClient {
     method: string,
     params: Record<string, unknown>,
   ): Promise<void> {
-    if (!this.alive) throw new Error("OpenCode ACP is not running");
-    await this.proc.write(`${JSON.stringify({ jsonrpc: "2.0", method, params })}\n`);
+    if (!this.alive) throw new Error(`${this.label} ACP is not running`);
+    await this.proc.write(
+      `${JSON.stringify({ jsonrpc: "2.0", method, params })}\n`,
+    );
   }
 
   private async request(
@@ -366,7 +410,7 @@ export class OpenCodeAcpClient {
     params: Record<string, unknown>,
     timeoutMs: number | undefined,
   ): Promise<unknown> {
-    if (!this.alive) throw new Error("OpenCode ACP is not running");
+    if (!this.alive) throw new Error(`${this.label} ACP is not running`);
     const id = this.nextId++;
     const line = `${JSON.stringify({ jsonrpc: "2.0", id, method, params })}\n`;
     return new Promise((resolve, reject) => {
@@ -374,7 +418,7 @@ export class OpenCodeAcpClient {
         timeoutMs !== undefined
           ? setTimeout(() => {
               this.pending.delete(id);
-              reject(new Error(`OpenCode ACP timed out on ${method}`));
+              reject(new Error(`${this.label} ACP timed out on ${method}`));
             }, timeoutMs)
           : undefined;
       this.pending.set(id, { resolve, reject, timer });
@@ -383,7 +427,7 @@ export class OpenCodeAcpClient {
         if (!entry) return;
         this.pending.delete(id);
         if (entry.timer) clearTimeout(entry.timer);
-        reject(new Error(`OpenCode write failed: ${errorMessage(err)}`));
+        reject(new Error(`${this.label} write failed: ${errorMessage(err)}`));
       });
     });
   }
@@ -410,8 +454,11 @@ export class OpenCodeAcpClient {
   }
 
   private handleMessage(msg: WireMessage): void {
-    // Incoming request from OpenCode (e.g. session/request_permission)
-    if (typeof msg.method === "string" && msg.id !== undefined && msg.id !== null) {
+    if (
+      typeof msg.method === "string" &&
+      msg.id !== undefined &&
+      msg.id !== null
+    ) {
       if (msg.method === "session/request_permission") {
         const options = Array.isArray(msg.params?.options)
           ? (msg.params.options as { optionId?: string; kind?: string }[])
@@ -434,7 +481,10 @@ export class OpenCodeAcpClient {
             `${JSON.stringify({
               jsonrpc: "2.0",
               id: msg.id,
-              error: { code: -32601, message: `Unsupported method: ${msg.method}` },
+              error: {
+                code: -32601,
+                message: `Unsupported method: ${msg.method}`,
+              },
             })}\n`,
           )
           .catch(() => undefined);
@@ -442,7 +492,6 @@ export class OpenCodeAcpClient {
       return;
     }
 
-    // Response to our RPC request
     if (
       (typeof msg.id === "number" || typeof msg.id === "string") &&
       msg.method === undefined
@@ -462,7 +511,6 @@ export class OpenCodeAcpClient {
       return;
     }
 
-    // Notification: session/update
     if (msg.method === "session/update" && msg.params) {
       const sessionId =
         typeof msg.params.sessionId === "string" ? msg.params.sessionId : "";

@@ -1,40 +1,38 @@
 import type {
+  Agent,
   AgentSession,
-  AgentType,
   Agents,
   Delivery,
   HarnessConversation,
   Host,
   HostMcpServer,
   McpHandler,
+  Models,
+  SessionControlAction,
+  SessionPlace,
+  SessionState,
   StandaloneTurn,
   TurnResult,
 } from "@buzz/author";
-
-type OpenCodeAgentType = AgentType<OpenCodeConfig>;
-type OpenCodeAgent = Parameters<NonNullable<OpenCodeAgentType["summary"]>>[0];
-type Models = Awaited<ReturnType<NonNullable<OpenCodeAgentType["models"]>>>;
-type Controls = NonNullable<OpenCodeAgentType["sessionControls"]>;
-type SessionPlace = Parameters<Controls["state"]>[1];
-type SessionState = ReturnType<Controls["state"]>;
-type SessionControlAction = Parameters<Controls["run"]>[2];
 import {
+  AcpClient,
+  type AcpConfigOption,
   type AcpDiscovery,
-  OpenCodeAcpClient,
+  type AcpSpawnSpec,
   extractDiscovery,
 } from "./acp";
 
-export type OpenCodeScope = "thread" | "channel" | "community";
+export type ProviderScope = "thread" | "channel" | "community";
 
-export type OpenCodeConfig = Readonly<{
+export type ProviderConfig = Readonly<{
   model: string;
   effort: string;
-  scope: OpenCodeScope;
+  scope: ProviderScope;
   workspace: string;
   instructions: string;
 }>;
 
-export const DEFAULT_CONFIG: OpenCodeConfig = {
+export const DEFAULT_CONFIG: ProviderConfig = {
   model: "",
   effort: "",
   scope: "thread",
@@ -42,14 +40,13 @@ export const DEFAULT_CONFIG: OpenCodeConfig = {
   instructions: "",
 };
 
-const STORAGE_PREFIX = "local.buzz-providers.opencode.sessions.v1:";
 const ANSWER_TOOLS = new Set(["send", "reply", "edit", "react"]);
 
-export function readConfig(saved: unknown): OpenCodeConfig {
+export function readConfig(saved: unknown): ProviderConfig {
   const raw = (saved && typeof saved === "object" ? saved : {}) as Partial<
-    Record<keyof OpenCodeConfig, unknown>
+    Record<keyof ProviderConfig, unknown>
   >;
-  const scope: OpenCodeScope =
+  const scope: ProviderScope =
     raw.scope === "channel" || raw.scope === "community" ? raw.scope : "thread";
   return {
     model: typeof raw.model === "string" ? raw.model : DEFAULT_CONFIG.model,
@@ -64,6 +61,30 @@ export function readConfig(saved: unknown): OpenCodeConfig {
         ? raw.instructions
         : DEFAULT_CONFIG.instructions,
   };
+}
+
+export interface HarnessRuntime {
+  readonly id: string;
+  readonly label: string;
+  subscribe(listener: () => void): () => void;
+  dispose(): Promise<void>;
+  discover(force?: boolean): Promise<AcpDiscovery>;
+  cachedDiscovery(): AcpDiscovery | undefined;
+  models(agent: Agent<ProviderConfig>): Promise<Models>;
+  listSessions(agentKey: string): readonly AgentSession[];
+  sessionState(agent: Agent<ProviderConfig>, place: SessionPlace): SessionState;
+  controlSession(
+    agent: Agent<ProviderConfig>,
+    place: SessionPlace,
+    action: SessionControlAction,
+  ): Promise<void>;
+  retire(pubkey: string): Promise<void>;
+  readWorkspaceFile(
+    agent: Agent<ProviderConfig>,
+    path: string,
+  ): Promise<Uint8Array>;
+  run(delivery: Delivery<ProviderConfig>): Promise<void>;
+  runOnce(turn: StandaloneTurn<ProviderConfig>): Promise<TurnResult>;
 }
 
 type StoredSession = {
@@ -130,9 +151,12 @@ function mcpCallSucceeded(response: unknown): boolean {
   return true;
 }
 
-export class OpenCodeRuntime {
-  private client: OpenCodeAcpClient | undefined;
-  private clientPromise: Promise<OpenCodeAcpClient> | undefined;
+export class AcpHarnessRuntime implements HarnessRuntime {
+  readonly id: string;
+  readonly label: string;
+  private readonly storagePrefix: string;
+  private client: AcpClient | undefined;
+  private clientPromise: Promise<AcpClient> | undefined;
   private discovery: AcpDiscovery | undefined;
   private discoveryPromise: Promise<AcpDiscovery> | undefined;
   private readonly live = new Map<string, LiveSession>();
@@ -140,9 +164,15 @@ export class OpenCodeRuntime {
   private disposed = false;
 
   constructor(
+    id: string,
+    private readonly spec: AcpSpawnSpec,
     private readonly agents: Agents,
     private readonly host: Host,
-  ) {}
+  ) {
+    this.id = id;
+    this.label = spec.label;
+    this.storagePrefix = `local.buzz-providers.${id}.sessions.v1:`;
+  }
 
   subscribe(listener: () => void): () => void {
     this.listeners.add(listener);
@@ -189,17 +219,17 @@ export class OpenCodeRuntime {
     return target;
   }
 
-  private async ensureClient(cwdHint = "~/.buzz"): Promise<OpenCodeAcpClient> {
-    if (this.disposed) throw new Error("OpenCode plugin is unloading");
+  private async ensureClient(cwdHint = "~/.buzz"): Promise<AcpClient> {
+    if (this.disposed) throw new Error(`${this.label} plugin is unloading`);
     if (this.client?.running) return this.client;
     if (this.clientPromise) return this.clientPromise;
 
     this.clientPromise = (async () => {
       const cwd = await this.resolveWorkspace(cwdHint);
-      const client = await OpenCodeAcpClient.start(this.host, cwd);
+      const client = await AcpClient.start(this.host, this.spec, cwd);
       if (this.disposed) {
         await client.kill().catch(() => undefined);
-        throw new Error("OpenCode plugin is unloading");
+        throw new Error(`${this.label} plugin is unloading`);
       }
       this.client = client;
       return client;
@@ -218,7 +248,7 @@ export class OpenCodeRuntime {
       const cwd = await this.resolveWorkspace("~/.buzz");
       const client = await this.ensureClient(cwd);
       const created = await client.newSession({ cwd });
-      const info = extractDiscovery(created.configOptions);
+      const info = extractDiscovery(created.configOptions, client.agentInfo);
       this.discovery = info;
       await client.closeSession(created.sessionId).catch(() => undefined);
       this.emit();
@@ -234,7 +264,7 @@ export class OpenCodeRuntime {
     return this.discovery;
   }
 
-  async models(agent: OpenCodeAgent): Promise<Models> {
+  async models(agent: Agent<ProviderConfig>): Promise<Models> {
     const cfg = readConfig(agent.config);
     const info = await this.discover().catch(() => undefined);
     const efforts = (info?.efforts ?? []).map((e) => ({
@@ -254,7 +284,7 @@ export class OpenCodeRuntime {
   }
 
   private storageKey(sessionKey: string): string {
-    return `${STORAGE_PREFIX}${sessionKey}`;
+    return `${this.storagePrefix}${sessionKey}`;
   }
 
   private readStored(sessionKey: string): StoredSession | undefined {
@@ -299,7 +329,7 @@ export class OpenCodeRuntime {
 
   private sessionKey(
     agentKey: string,
-    scope: OpenCodeScope,
+    scope: ProviderScope,
     place: Readonly<{ channelId: string; root?: string; community?: boolean }>,
   ): string {
     if (scope === "community" || place.community) {
@@ -313,10 +343,10 @@ export class OpenCodeRuntime {
 
   listSessions(agentKey: string): readonly AgentSession[] {
     const out = new Map<string, AgentSession>();
-    const prefix = `${STORAGE_PREFIX}${agentKey}:`;
+    const prefix = `${this.storagePrefix}${agentKey}:`;
     for (const key of this.agents.storage.keys()) {
       if (!key.startsWith(prefix)) continue;
-      const sKey = key.slice(STORAGE_PREFIX.length);
+      const sKey = key.slice(this.storagePrefix.length);
       const stored = this.readStored(sKey);
       if (!stored) continue;
       out.set(sKey, {
@@ -340,7 +370,7 @@ export class OpenCodeRuntime {
     return [...out.values()].sort((a, b) => (b.at ?? 0) - (a.at ?? 0));
   }
 
-  sessionState(agent: OpenCodeAgent, place: SessionPlace): SessionState {
+  sessionState(agent: Agent<ProviderConfig>, place: SessionPlace): SessionState {
     const cfg = readConfig(agent.config);
     const key = this.sessionKey(agent.key, cfg.scope, place);
     const live = this.live.get(key);
@@ -350,7 +380,7 @@ export class OpenCodeRuntime {
   }
 
   async controlSession(
-    agent: OpenCodeAgent,
+    agent: Agent<ProviderConfig>,
     place: SessionPlace,
     action: SessionControlAction,
   ): Promise<void> {
@@ -389,7 +419,7 @@ export class OpenCodeRuntime {
   }
 
   async readWorkspaceFile(
-    agent: OpenCodeAgent,
+    agent: Agent<ProviderConfig>,
     path: string,
   ): Promise<Uint8Array> {
     if (!this.host.readFile) {
@@ -400,7 +430,7 @@ export class OpenCodeRuntime {
     return this.host.readFile(path, { cwd });
   }
 
-  async run(delivery: Delivery<OpenCodeConfig>): Promise<void> {
+  async run(delivery: Delivery<ProviderConfig>): Promise<void> {
     const cfg = readConfig(delivery.config);
     const harnessScope = cfg.scope === "thread" ? "thread" : "channel";
     const conversation = await this.agents.harness.conversation(
@@ -441,8 +471,8 @@ export class OpenCodeRuntime {
   }
 
   private async getOrCreateLiveSession(
-    delivery: Delivery<OpenCodeConfig>,
-    cfg: OpenCodeConfig,
+    delivery: Delivery<ProviderConfig>,
+    cfg: ProviderConfig,
     conversation: HarnessConversation,
     sKey: string,
     mcpServer: HostMcpServer,
@@ -452,12 +482,10 @@ export class OpenCodeRuntime {
 
     const existing = this.live.get(sKey);
     if (existing) {
-      // Update MCP server for this conversation session if needed
       if (existing.mcpServer && existing.mcpServer !== mcpServer) {
         await existing.mcpServer.close().catch(() => undefined);
       }
       existing.mcpServer = mcpServer;
-      // Verify the client wasn't restarted since this session opened
       if (this.client === client && client.running) {
         return existing;
       }
@@ -465,7 +493,7 @@ export class OpenCodeRuntime {
 
     const stored = existing ?? this.readStored(sKey);
     let sessionId: string | undefined;
-    let configOptions: readonly import("./acp").AcpConfigOption[] = [];
+    let configOptions: readonly AcpConfigOption[] = [];
     let hasPrompted = false;
 
     if (stored?.sessionId) {
@@ -491,7 +519,7 @@ export class OpenCodeRuntime {
     }
 
     if (configOptions.length > 0 && !this.discovery) {
-      this.discovery = extractDiscovery(configOptions);
+      this.discovery = extractDiscovery(configOptions, client.agentInfo);
     }
 
     const session: LiveSession = {
@@ -524,8 +552,8 @@ export class OpenCodeRuntime {
   }
 
   private async executeConversationTurn(
-    delivery: Delivery<OpenCodeConfig>,
-    cfg: OpenCodeConfig,
+    delivery: Delivery<ProviderConfig>,
+    cfg: ProviderConfig,
     conversation: HarnessConversation,
     sKey: string,
   ): Promise<{ ok: boolean; error?: string; stopped?: boolean }> {
@@ -533,7 +561,7 @@ export class OpenCodeRuntime {
       return { ok: true };
     }
     if (!this.host.serveMcp) {
-      const msg = "OpenCode requires desktop MCP support (host.serveMcp)";
+      const msg = `${this.label} requires desktop MCP support (host.serveMcp)`;
       await this.agents.harness.reply(delivery.agent, conversation, msg, {
         notifyOwner: true,
       });
@@ -730,7 +758,7 @@ export class OpenCodeRuntime {
       if (userStopped || delivery.signal.aborted) {
         return { ok: true, stopped: true };
       }
-      const message = `OpenCode failed: ${errorMessage(error)}`;
+      const message = `${this.label} failed: ${errorMessage(error)}`;
       await this.agents.harness
         .reply(delivery.agent, conversation, message, { notifyOwner: true })
         .catch(() => undefined);
@@ -743,7 +771,7 @@ export class OpenCodeRuntime {
     }
   }
 
-  async runOnce(turn: StandaloneTurn<OpenCodeConfig>): Promise<TurnResult> {
+  async runOnce(turn: StandaloneTurn<ProviderConfig>): Promise<TurnResult> {
     if (turn.signal.aborted || !turn.delivery.current()) {
       return { ok: true };
     }
@@ -759,7 +787,7 @@ export class OpenCodeRuntime {
     });
     const mcpServer = await this.host.serveMcp(rawTools);
     let sessionId: string | undefined;
-    let client: OpenCodeAcpClient | undefined;
+    let client: AcpClient | undefined;
 
     try {
       const promptText = await turn.prompt();

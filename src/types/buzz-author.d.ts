@@ -29,6 +29,7 @@ declare module "@buzz/author" {
 
   export interface Host {
     runCommand(id: string, input?: string): Promise<string | null>;
+    writeClipboardText?: (text: string) => Promise<void>;
     spawn?: (id: string, options?: HostProcessOptions) => Promise<HostProcess>;
     serveMcp?: (handler: McpHandler) => Promise<HostMcpServer>;
     readFile?: (
@@ -64,6 +65,21 @@ declare module "@buzz/author" {
       children?: React.ReactNode;
     }>;
   }>;
+
+  export type SettingsCard = {
+    id: string;
+    title: string;
+    icon?: React.ComponentType<{ size?: number | string; className?: string }>;
+    group?: string;
+    component: React.ComponentType<{
+      active(): boolean;
+      community?: { id: string; name: string };
+    }>;
+  };
+
+  export type SettingsCards = {
+    register(card: SettingsCard): void;
+  };
 
   export type HarnessScope = "thread" | "channel";
 
@@ -242,6 +258,13 @@ declare module "@buzz/author" {
     sessionScope?: "thread" | "channel" | "community";
   }>;
 
+  export type RegisteredAgentType = Readonly<{
+    key: string;
+    id: string;
+    title: string;
+    pluginId: string;
+  }>;
+
   export type AgentType<Config = unknown> = {
     id: string;
     title: string;
@@ -289,8 +312,17 @@ declare module "@buzz/author" {
     set(key: string, value: string | null): Promise<void>;
   }>;
 
+  export type AgentsSnapshot = Readonly<{
+    status: string;
+    agents: readonly Agent[];
+    running: readonly Agent[];
+  }>;
+
   export type Agents = {
     register<Config>(type: AgentType<Config>): void;
+    types(): readonly RegisteredAgentType[];
+    snapshot(): AgentsSnapshot;
+    subscribe(listener: () => void): () => void;
     readonly harness: HarnessKit;
     readonly storage: AgentStore;
   };
@@ -299,6 +331,7 @@ declare module "@buzz/author" {
     react: typeof React;
     agents: Agents;
     host: Host;
+    settingsCards: SettingsCards;
     effect(callback: () => void | (() => void)): () => void;
     reflect: {
       get(name: "ui"): PluginUi | undefined;

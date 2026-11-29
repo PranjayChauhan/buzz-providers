@@ -1,0 +1,102 @@
+{
+  "id": "local.buzz-providers",
+  "name": "Buzz Providers",
+  "apiVersion": 1,
+  "description": "Auto-detects local OpenCode, Antigravity, Muse, Claude, and Codex CLIs and configures your subscription harnesses in Buzz.",
+  "discovery": {
+    "category": "agents",
+    "tags": ["opencode", "antigravity", "muse", "acp", "coding-agents"]
+  },
+  "host": {
+    "commands": [
+      {
+        "id": "probe-win",
+        "program": "powershell.exe",
+        "args": [
+          "-NoProfile",
+          "-NonInteractive",
+          "-Command",
+          "$h=$env:USERPROFILE;$l=$env:LOCALAPPDATA;$a=$env:APPDATA;function g($n){$c=Get-Command $n -EA SilentlyContinue;if($c){$c.Source}else{$null}};@{os='windows';opencode=@{cli=(g opencode);auth=((Test-Path \"$h\\.local\\share\\opencode\\auth.json\") -or (Test-Path \"$h\\.config\\opencode\") -or (Test-Path \"$a\\opencode\"))};antigravity=@{cli=(g agy);desktop=(Test-Path \"$l\\Programs\\antigravity\\Antigravity.exe\");auth=((Test-Path \"$a\\Antigravity\") -or (Test-Path \"$h\\.gemini\") -or (Test-Path \"$h\\.antigravity\"))};muse=@{cli=(g muse);acp=(g muse-acp);auth=((Test-Path \"$h\\.muse\") -or (Test-Path \"$a\\muse\"))};claude=@{cli=(g claude);auth=(Test-Path \"$h\\.claude\\.credentials.json\")};codex=@{cli=(g codex);auth=(Test-Path \"$h\\.codex\\auth.json\")}}|ConvertTo-Json -Compress -Depth 4"
+        ],
+        "maxOutputBytes": 65536
+      },
+      {
+        "id": "probe-unix",
+        "program": "sh",
+        "args": [
+          "-c",
+          "h=\"$HOME\";g(){ command -v \"$1\" 2>/dev/null||true; };b(){ [ -e \"$1\" ]&&printf true||printf false; };j(){ printf '\"%s\"' \"$(printf '%s' \"$1\"|sed 's/\\\\/\\\\\\\\/g;s/\"/\\\\\"/g')\"; };o=$(g opencode);ag=$(g agy);m=$(g muse);ma=$(g muse-acp);cl=$(g claude);cx=$(g codex);printf '{\"os\":\"unix\",\"opencode\":{\"cli\":%s,\"auth\":%s},\"antigravity\":{\"cli\":%s,\"desktop\":%s,\"auth\":%s},\"muse\":{\"cli\":%s,\"acp\":%s,\"auth\":%s},\"claude\":{\"cli\":%s,\"auth\":%s},\"codex\":{\"cli\":%s,\"auth\":%s}}' \"${o:+$(j \"$o\")}${o:-null}\" \"$([ -e \"$h/.local/share/opencode/auth.json\" ]||[ -e \"$h/.config/opencode\" ]&&printf true||printf false)\" \"${ag:+$(j \"$ag\")}${ag:-null}\" \"$(b /Applications/Antigravity.app)\" \"$([ -e \"$h/.antigravity\" ]||[ -e \"$h/.gemini\" ]&&printf true||printf false)\" \"${m:+$(j \"$m\")}${m:-null}\" \"${ma:+$(j \"$ma\")}${ma:-null}\" \"$(b \"$h/.muse\")\" \"${cl:+$(j \"$cl\")}${cl:-null}\" \"$(b \"$h/.claude/.credentials.json\")\" \"${cx:+$(j \"$cx\")}${cx:-null}\" \"$(b \"$h/.codex/auth.json\")\""
+        ],
+        "maxOutputBytes": 65536
+      },
+      {
+        "id": "claude-auth-win",
+        "program": "cmd.exe",
+        "args": ["/c", "claude", "auth", "status"],
+        "maxOutputBytes": 16384
+      },
+      {
+        "id": "claude-auth-unix",
+        "program": "claude",
+        "args": ["auth", "status"],
+        "maxOutputBytes": 16384
+      },
+      {
+        "id": "codex-auth-win",
+        "program": "cmd.exe",
+        "args": ["/c", "codex", "login", "status"],
+        "maxOutputBytes": 16384
+      },
+      {
+        "id": "codex-auth-unix",
+        "program": "codex",
+        "args": ["login", "status"],
+        "maxOutputBytes": 16384
+      }
+    ],
+    "processes": [
+      {
+        "id": "opencode",
+        "program": "opencode",
+        "args": ["acp"]
+      },
+      {
+        "id": "opencode-win",
+        "program": "cmd.exe",
+        "args": ["/c", "opencode", "acp"]
+      },
+      {
+        "id": "antigravity",
+        "program": "agy",
+        "args": ["acp"]
+      },
+      {
+        "id": "antigravity-win",
+        "program": "cmd.exe",
+        "args": ["/c", "agy", "acp"]
+      },
+      {
+        "id": "muse-acp",
+        "program": "muse-acp",
+        "args": []
+      },
+      {
+        "id": "muse-acp-win",
+        "program": "cmd.exe",
+        "args": ["/c", "muse-acp"]
+      },
+      {
+        "id": "muse-exec",
+        "program": "muse",
+        "args": ["exec", "--json"]
+      },
+      {
+        "id": "muse-exec-win",
+        "program": "cmd.exe",
+        "args": ["/c", "muse", "exec", "--json"]
+      }
+    ],
+    "mcp": true,
+    "files": true
+  }
+}

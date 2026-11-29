@@ -1,22 +1,19 @@
 import type * as React from "react";
-import type { AgentType, Context, PluginUi } from "@buzz/author";
-
-type OpenCodeAgentType = AgentType<OpenCodeConfig>;
-type AgentCreateProps<C> = React.ComponentProps<
-  NonNullable<AgentType<C>["Create"]>
->;
-type AgentViewProps<C> = React.ComponentProps<
-  NonNullable<AgentType<C>["tabs"]>[number]["component"]
->;
+import type {
+  AgentCreateProps,
+  AgentViewProps,
+  Context,
+  PluginUi,
+} from "@buzz/author";
 import {
   DEFAULT_CONFIG,
-  type OpenCodeConfig,
-  type OpenCodeRuntime,
-  type OpenCodeScope,
+  type HarnessRuntime,
+  type ProviderConfig,
+  type ProviderScope,
   readConfig,
-} from "./runtime";
+} from "../core/acp-runtime";
 
-const SCOPE_OPTIONS: readonly { value: OpenCodeScope; label: string }[] = [
+const SCOPE_OPTIONS: readonly { value: ProviderScope; label: string }[] = [
   { value: "thread", label: "One conversation per thread" },
   { value: "channel", label: "One conversation per channel" },
   { value: "community", label: "One conversation per community" },
@@ -28,7 +25,7 @@ function groupModels(
   const groups = new Map<string, { id: string; label: string }[]>();
   for (const m of models) {
     const slash = m.id.indexOf("/");
-    const group = slash > 0 ? m.id.slice(0, slash) : "Other";
+    const group = slash > 0 ? m.id.slice(0, slash) : "Models";
     let list = groups.get(group);
     if (!list) {
       list = [];
@@ -39,35 +36,9 @@ function groupModels(
   return groups;
 }
 
-export function createOpenCodeUi(ctx: Context, runtime: OpenCodeRuntime) {
+export function createHarnessUi(ctx: Context, runtime: HarnessRuntime) {
   const React = ctx.react;
   const h = React.createElement;
-
-  const OpenCodeIcon = React.forwardRef<
-    SVGSVGElement,
-    { size?: number | string; className?: string }
-  >(function OpenCodeIcon(props, ref) {
-    const size = props.size ?? 20;
-    return h(
-      "svg",
-      {
-        ref,
-        width: size,
-        height: size,
-        viewBox: "0 0 24 24",
-        fill: "none",
-        stroke: "currentColor",
-        strokeWidth: 1.8,
-        strokeLinecap: "round",
-        strokeLinejoin: "round",
-        className: props.className,
-        "aria-hidden": "true",
-      },
-      h("rect", { x: 3, y: 4, width: 18, height: 16, rx: 3 }),
-      h("path", { d: "M8 10l3 2-3 2" }),
-      h("path", { d: "M13 14h3" }),
-    );
-  }) as unknown as NonNullable<OpenCodeAgentType["icon"]>;
 
   function useDiscovery() {
     const [discovery, setDiscovery] = React.useState(() =>
@@ -134,7 +105,7 @@ export function createOpenCodeUi(ctx: Context, runtime: OpenCodeRuntime) {
     disabled,
     showEffort,
     onChange,
-  }: AgentCreateProps<OpenCodeConfig>) {
+  }: AgentCreateProps<ProviderConfig>) {
     const cfg = readConfig(config);
     const { discovery, loading, error, refresh } = useDiscovery();
     const models = discovery?.models ?? [];
@@ -160,7 +131,7 @@ export function createOpenCodeUi(ctx: Context, runtime: OpenCodeRuntime) {
         h(
           "select",
           {
-            "aria-label": "OpenCode model",
+            "aria-label": `${runtime.label} model`,
             disabled,
             value: cfg.model,
             style: selectStyle,
@@ -173,8 +144,8 @@ export function createOpenCodeUi(ctx: Context, runtime: OpenCodeRuntime) {
             discovery?.defaultModel
               ? `Default (${discovery.defaultModel})`
               : loading
-                ? "Loading OpenCode models..."
-                : "Default (OpenCode configured)",
+                ? `Loading ${runtime.label} models...`
+                : `Default (${runtime.label} subscription)`,
           ),
           !currentInList &&
             cfg.model &&
@@ -195,7 +166,7 @@ export function createOpenCodeUi(ctx: Context, runtime: OpenCodeRuntime) {
             type: "button",
             disabled: disabled || loading,
             onClick: () => refresh(true),
-            title: "Refresh OpenCode models",
+            title: `Refresh ${runtime.label} models`,
             style: {
               padding: "6px 10px",
               borderRadius: "var(--radius-control, 8px)",
@@ -239,7 +210,7 @@ export function createOpenCodeUi(ctx: Context, runtime: OpenCodeRuntime) {
     config,
     disabled,
     onChange,
-  }: AgentCreateProps<OpenCodeConfig>) {
+  }: AgentCreateProps<ProviderConfig>) {
     const ui: PluginUi | undefined = ctx.reflect.get("ui");
     const cfg = readConfig(config);
 
@@ -268,7 +239,7 @@ export function createOpenCodeUi(ctx: Context, runtime: OpenCodeRuntime) {
         disabled,
         style: selectStyle,
         onChange: (e: React.ChangeEvent<HTMLSelectElement>) =>
-          onChange({ ...cfg, scope: e.target.value as OpenCodeScope }),
+          onChange({ ...cfg, scope: e.target.value as ProviderScope }),
       },
       SCOPE_OPTIONS.map((opt) =>
         h("option", { key: opt.value, value: opt.value }, opt.label),
@@ -279,7 +250,7 @@ export function createOpenCodeUi(ctx: Context, runtime: OpenCodeRuntime) {
       "aria-label": "Instructions",
       value: cfg.instructions,
       disabled,
-      placeholder: "Optional instructions for this OpenCode agent...",
+      placeholder: `Optional instructions for this ${runtime.label} agent...`,
       style: textareaStyle,
       onChange: (e: React.ChangeEvent<HTMLTextAreaElement>) =>
         onChange({ ...cfg, instructions: e.target.value }),
@@ -321,12 +292,12 @@ export function createOpenCodeUi(ctx: Context, runtime: OpenCodeRuntime) {
       },
       wrapField(
         "Workspace",
-        "Folder OpenCode runs in (defaults to ~/.buzz).",
+        `Folder ${runtime.label} runs in (defaults to ~/.buzz).`,
         workspaceInput,
       ),
       wrapField(
         "Session scope",
-        "Controls how Buzz conversations map to OpenCode ACP sessions.",
+        `Controls how Buzz conversations map to ${runtime.label} sessions.`,
         scopeSelect,
       ),
       wrapField(
@@ -337,13 +308,13 @@ export function createOpenCodeUi(ctx: Context, runtime: OpenCodeRuntime) {
     );
   }
 
-  function SettingsTab(props: AgentViewProps<OpenCodeConfig>) {
+  function SettingsTab(props: AgentViewProps<ProviderConfig>) {
     const ui: PluginUi | undefined = ctx.reflect.get("ui");
     const saved = React.useMemo(
       () => readConfig(props.agent.config),
       [props.agent.config],
     );
-    const [draft, setDraft] = React.useState<OpenCodeConfig>(saved);
+    const [draft, setDraft] = React.useState<ProviderConfig>(saved);
     const [saving, setSaving] = React.useState(false);
     const [status, setStatus] = React.useState("");
 
@@ -437,7 +408,7 @@ export function createOpenCodeUi(ctx: Context, runtime: OpenCodeRuntime) {
     );
   }
 
-  function ActivityTab(props: AgentViewProps<OpenCodeConfig>) {
+  function ActivityTab(props: AgentViewProps<ProviderConfig>) {
     const [sessions, setSessions] = React.useState(() =>
       runtime.listSessions(props.agent.key),
     );
@@ -463,7 +434,7 @@ export function createOpenCodeUi(ctx: Context, runtime: OpenCodeRuntime) {
         ? h(
             "p",
             { style: { margin: 0, opacity: 0.75 } },
-            "No OpenCode sessions yet. Mention this agent in a channel or DM to start one.",
+            `No ${runtime.label} sessions yet. Mention this agent in a channel or DM to start one.`,
           )
         : sessions.map((s) =>
             h(
@@ -507,7 +478,6 @@ export function createOpenCodeUi(ctx: Context, runtime: OpenCodeRuntime) {
   }
 
   return {
-    OpenCodeIcon,
     CreateModel: ModelControl,
     Create: CreateFields,
     SettingsTab,
