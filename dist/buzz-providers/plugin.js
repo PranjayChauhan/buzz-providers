@@ -105,6 +105,7 @@ var AcpClient = class AcpClient {
 			client._agentInfo = {
 				...init?.agentInfo?.name ? { name: init.agentInfo.name } : {},
 				...init?.agentInfo?.version ? { version: init.agentInfo.version } : {},
+				supportsHttpMcp: init?.agentCapabilities?.mcpCapabilities?.http === true,
 				...Array.isArray(init?.authMethods) ? { authMethods: init.authMethods } : {}
 			};
 		} catch (error) {
@@ -115,6 +116,9 @@ var AcpClient = class AcpClient {
 	}
 	get running() {
 		return this.alive;
+	}
+	get supportsHttpMcp() {
+		return this._agentInfo?.supportsHttpMcp === true;
 	}
 	get agentInfo() {
 		return this._agentInfo;
@@ -132,7 +136,7 @@ var AcpClient = class AcpClient {
 		};
 	}
 	async newSession(options) {
-		const mcpServers = options.mcpServer ? [{
+		const mcpServers = options.mcpServer && this.supportsHttpMcp ? [{
 			type: "http",
 			name: "buzz",
 			url: options.mcpServer.url,
@@ -149,7 +153,7 @@ var AcpClient = class AcpClient {
 		};
 	}
 	async loadSession(options) {
-		const mcpServers = options.mcpServer ? [{
+		const mcpServers = options.mcpServer && this.supportsHttpMcp ? [{
 			type: "http",
 			name: "buzz",
 			url: options.mcpServer.url,
@@ -705,7 +709,7 @@ var AcpHarnessRuntime = class {
 				scope: harnessScope,
 				cwd,
 				instructions: cfg.instructions,
-				tools: true,
+				tools: client.supportsHttpMcp,
 				conversation
 			});
 			turnPrompt = await this.agents.harness.turnPrompt(delivery, conversation, { ...session.cursor ? { cursor: session.cursor } : {} });
@@ -848,7 +852,7 @@ var AcpHarnessRuntime = class {
 				scope: "channel",
 				cwd,
 				instructions: cfg.instructions,
-				tools: true
+				tools: client.supportsHttpMcp
 			});
 			const standalone = this.agents.harness.standalonePrompt(turn.delivery.agent, promptText);
 			await client.prompt(sessionId, `<buzz-system-prompt>\n${systemPrompt}\n</buzz-system-prompt>\n\n${standalone}`, turn.signal);
@@ -2044,17 +2048,28 @@ async function apply(ctx) {
 	const enrichWithDiscovery = async (current) => {
 		const updated = await Promise.all(current.providers.map(async (p) => {
 			if (p.managedBy !== "plugin" || !p.installed || p.id !== "opencode" && p.id !== "antigravity" && p.id !== "muse") return p;
-			const info = await runtimes[p.id].discover(false).catch(() => void 0);
-			if (!info) return p;
-			const ready = p.subscriptionReady || info.models.length > 0;
-			return {
-				...p,
-				subscriptionReady: ready,
-				readiness: ready ? "ready" : p.readiness,
-				...info.agentInfo?.version ? { version: info.agentInfo.version } : {},
-				...info.defaultModel ? { defaultModel: info.defaultModel } : {},
-				modelCount: info.models.length
-			};
+			const rt = runtimes[p.id];
+			try {
+				const info = await rt.discover(false);
+				const ready = p.subscriptionReady || info.models.length > 0;
+				return {
+					...p,
+					subscriptionReady: ready,
+					readiness: ready ? "ready" : p.readiness,
+					...info.agentInfo?.version ? { version: info.agentInfo.version } : {},
+					...info.defaultModel ? { defaultModel: info.defaultModel } : {},
+					modelCount: info.models.length
+				};
+			} catch (err) {
+				const msg = err instanceof Error ? err.message : String(err);
+				if (/auth|login|unauthenticated|-32000/i.test(msg)) return {
+					...p,
+					subscriptionReady: false,
+					readiness: "needs-login",
+					detail: `${p.name} CLI is installed, but authentication is required. Run \`${p.loginCommand}\` in your terminal to connect your subscription.`
+				};
+				return p;
+			}
 		}));
 		if (disposed) return;
 		report = {

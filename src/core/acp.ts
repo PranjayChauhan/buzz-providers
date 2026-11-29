@@ -54,6 +54,7 @@ export type DiscoveredEffort = Readonly<{
 export type AcpAgentInfo = Readonly<{
   name?: string;
   version?: string;
+  supportsHttpMcp?: boolean;
   authMethods?: readonly Readonly<{
     id?: string;
     name?: string;
@@ -223,12 +224,15 @@ export class AcpClient {
       )) as
         | {
             agentInfo?: { name?: string; version?: string };
+            agentCapabilities?: { mcpCapabilities?: { http?: boolean } };
             authMethods?: { id?: string; name?: string; description?: string }[];
           }
         | undefined;
       client._agentInfo = {
         ...(init?.agentInfo?.name ? { name: init.agentInfo.name } : {}),
         ...(init?.agentInfo?.version ? { version: init.agentInfo.version } : {}),
+        supportsHttpMcp:
+          init?.agentCapabilities?.mcpCapabilities?.http === true,
         ...(Array.isArray(init?.authMethods)
           ? { authMethods: init.authMethods }
           : {}),
@@ -243,6 +247,10 @@ export class AcpClient {
 
   get running(): boolean {
     return this.alive;
+  }
+
+  get supportsHttpMcp(): boolean {
+    return this._agentInfo?.supportsHttpMcp === true;
   }
 
   get agentInfo(): AcpAgentInfo | undefined {
@@ -274,16 +282,17 @@ export class AcpClient {
     sessionId: string;
     configOptions: readonly AcpConfigOption[];
   }> {
-    const mcpServers = options.mcpServer
-      ? [
-          {
-            type: "http",
-            name: "buzz",
-            url: options.mcpServer.url,
-            headers: options.mcpServer.headers,
-          },
-        ]
-      : [];
+    const mcpServers =
+      options.mcpServer && this.supportsHttpMcp
+        ? [
+            {
+              type: "http",
+              name: "buzz",
+              url: options.mcpServer.url,
+              headers: options.mcpServer.headers,
+            },
+          ]
+        : [];
     const result = (await this.request(
       "session/new",
       {
@@ -308,16 +317,17 @@ export class AcpClient {
     cwd: string;
     mcpServer?: Pick<HostMcpServer, "url" | "headers">;
   }): Promise<{ configOptions: readonly AcpConfigOption[] }> {
-    const mcpServers = options.mcpServer
-      ? [
-          {
-            type: "http",
-            name: "buzz",
-            url: options.mcpServer.url,
-            headers: options.mcpServer.headers,
-          },
-        ]
-      : [];
+    const mcpServers =
+      options.mcpServer && this.supportsHttpMcp
+        ? [
+            {
+              type: "http",
+              name: "buzz",
+              url: options.mcpServer.url,
+              headers: options.mcpServer.headers,
+            },
+          ]
+        : [];
     const result = (await this.request(
       "session/load",
       {

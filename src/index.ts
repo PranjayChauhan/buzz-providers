@@ -237,17 +237,29 @@ export async function apply(ctx: Context): Promise<void> {
           return p;
         }
         const rt = runtimes[p.id];
-        const info = await rt.discover(false).catch(() => undefined);
-        if (!info) return p;
-        const ready = p.subscriptionReady || info.models.length > 0;
-        return {
-          ...p,
-          subscriptionReady: ready,
-          readiness: ready ? ("ready" as const) : p.readiness,
-          ...(info.agentInfo?.version ? { version: info.agentInfo.version } : {}),
-          ...(info.defaultModel ? { defaultModel: info.defaultModel } : {}),
-          modelCount: info.models.length,
-        };
+        try {
+          const info = await rt.discover(false);
+          const ready = p.subscriptionReady || info.models.length > 0;
+          return {
+            ...p,
+            subscriptionReady: ready,
+            readiness: ready ? ("ready" as const) : p.readiness,
+            ...(info.agentInfo?.version ? { version: info.agentInfo.version } : {}),
+            ...(info.defaultModel ? { defaultModel: info.defaultModel } : {}),
+            modelCount: info.models.length,
+          };
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          if (/auth|login|unauthenticated|-32000/i.test(msg)) {
+            return {
+              ...p,
+              subscriptionReady: false,
+              readiness: "needs-login" as const,
+              detail: `${p.name} CLI is installed, but authentication is required. Run \`${p.loginCommand}\` in your terminal to connect your subscription.`,
+            };
+          }
+          return p;
+        }
       }),
     );
     if (disposed) return;

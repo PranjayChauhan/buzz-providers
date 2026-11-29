@@ -612,7 +612,7 @@ export class AcpHarnessRuntime implements HarnessRuntime {
         scope: harnessScope,
         cwd,
         instructions: cfg.instructions,
-        tools: true,
+        tools: client.supportsHttpMcp,
         conversation,
       });
 
@@ -813,7 +813,7 @@ export class AcpHarnessRuntime implements HarnessRuntime {
           scope: "channel",
           cwd,
           instructions: cfg.instructions,
-          tools: true,
+          tools: client.supportsHttpMcp,
         },
       );
       const standalone = this.agents.harness.standalonePrompt(
