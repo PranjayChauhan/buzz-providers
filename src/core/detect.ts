@@ -198,12 +198,14 @@ export async function detectAllProviders(
     detail: agyCli
       ? agyAuth
         ? "Antigravity CLI (`agy acp`) & local subscription detected."
-        : "Antigravity CLI detected; sign in to connect your subscription."
+        : "Antigravity CLI detected; run `agy` to sign in with your Google subscription."
       : agyDesktop
-        ? "Antigravity Desktop detected, but `agy` CLI is not on PATH yet."
+        ? "Antigravity Desktop is installed, but the standalone `agy` CLI (needed for ACP) is not installed yet."
         : "Antigravity CLI (`agy`) not found on PATH.",
-    loginCommand: "agy login",
-    installHint: "Install Antigravity CLI (`agy`) and ensure it is on PATH",
+    loginCommand: "agy",
+    installHint: isWin
+      ? "irm https://antigravity.google/cli/install.ps1 | iex"
+      : "curl -fsSL https://antigravity.google/cli/install.sh | bash",
   };
 
   // Muse Code
@@ -235,7 +237,9 @@ export async function detectAllProviders(
           ? "Muse CLI (`muse exec`) & local subscription detected."
           : "Muse CLI detected; sign in with `muse login`.",
     loginCommand: "muse login",
-    installHint: "Install Meta Muse Code CLI (`muse`) or `muse-acp`",
+    installHint: isWin
+      ? "irm https://dev.meta.ai/install.ps1 | iex"
+      : "curl -fsSL https://dev.meta.ai/install.sh | bash",
   };
 
   // Claude (handled by Buzz built-in)
